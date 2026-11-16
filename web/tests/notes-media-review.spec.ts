@@ -165,3 +165,33 @@ it('applies line styling through the geometry API without treating it as a faile
   )
   expect(runGeoGebraCommand(api, 'SetLineThickness(tri, 14)')).toBe(false)
 })
+
+it('runs saved bracket-style GeoGebra property commands through the applet APIs', async () => {
+  const { runGeoGebraCommand } = await import('@/lib/geogebra-commands')
+  const api = {
+    evalCommand: vi.fn(() => false),
+    exists: (object: string) => object === 'A',
+    setCoords: vi.fn(),
+    setPointSize: vi.fn(),
+    setColor: vi.fn(),
+    setCaption: vi.fn(),
+    setLabelStyle: vi.fn(),
+    setLabelVisible: vi.fn(),
+  }
+  expect(runGeoGebraCommand(api, 'SetCoords[A,2,0]')).toBe(true)
+  expect(api.setCoords).toHaveBeenCalledWith('A', 2, 0)
+  expect(runGeoGebraCommand(api, 'SetPointSize[A,7]')).toBe(true)
+  expect(api.setPointSize).toHaveBeenCalledWith('A', 7)
+  expect(runGeoGebraCommand(api, 'SetColor[A,31,119,180]')).toBe(true)
+  expect(api.setColor).toHaveBeenCalledWith('A', 31, 119, 180)
+  expect(runGeoGebraCommand(api, 'SetCaption[A,"m"]')).toBe(true)
+  expect(api.setCaption).toHaveBeenCalledWith('A', 'm')
+  expect(runGeoGebraCommand(api, 'SetLabelMode[A,3]')).toBe(true)
+  expect(api.setLabelStyle).toHaveBeenCalledWith('A', 3)
+  expect(runGeoGebraCommand(api, 'SetLabelVisible[A,true]')).toBe(true)
+  expect(api.setLabelVisible).toHaveBeenCalledWith('A', true)
+  expect(runGeoGebraCommand(api, 'ShowLabel(Missing,false)')).toBe(false)
+  expect(api.evalCommand).not.toHaveBeenCalled()
+  expect(runGeoGebraCommand(api, 'SetColor[A,256,0,0]')).toBe(false)
+  expect(api.evalCommand).toHaveBeenCalledWith('SetColor[A,256,0,0]')
+})

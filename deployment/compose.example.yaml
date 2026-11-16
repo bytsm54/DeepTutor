@@ -2,7 +2,7 @@ name: deeptutor
 
 services:
   deeptutor:
-    image: ${DEEPTUTOR_IMAGE:-deeptutor-local:1.7.2-no-signup-manim}
+    image: ${DEEPTUTOR_IMAGE:?Set the prepared DeepTutor image tag}
     restart: unless-stopped
     ports:
       - "${DEEPTUTOR_BIND:-127.0.0.1}:${DEEPTUTOR_PORT:-3782}:3782"
@@ -11,7 +11,6 @@ services:
       HOME: /app/data
     volumes:
       - deeptutor-data:/app/data
-      - ./model-picker/settings.py:/app/deeptutor/api/routers/settings.py:ro
     logging:
       driver: json-file
       options:

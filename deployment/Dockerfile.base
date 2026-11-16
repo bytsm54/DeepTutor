@@ -1,15 +1,8 @@
-FROM ghcr.io/hkuds/deeptutor:1.7.2@sha256:9b8b21ea8861434868ba20adf70966ad9dce193c507c2dcceffbe57264306da8
+FROM ghcr.io/hkuds/deeptutor:1.7.3@sha256:dff6d6ef37bcb433e67addb2cc6fd06e9b504f6acfe66e91a1162c1b0d1ee801
 
 # The upstream image sets HOME per supervised process. Keep npm/browser caches in the
 # existing writable data volume, including sandboxed video-lesson subprocesses.
 RUN sed -i 's|HOME="/home/deeptutor"|HOME="/app/data"|g' /etc/supervisor/conf.d/programs.conf
-
-# Keep this narrowly scoped patch reproducible without rebuilding the full app.
-# The script fails if the pinned release no longer has the expected structure.
-COPY deployment/disable-registration.mjs /tmp/disable-registration.mjs
-RUN node /tmp/disable-registration.mjs && rm /tmp/disable-registration.mjs
-
-LABEL local.deeptutor.registration="disabled"
 
 # Manim needs native drawing libraries and TeX as well as its Python package.
 # Include XeLaTeX/Chinese support for Chinese lesson text and mathematical labels.
@@ -39,14 +32,14 @@ RUN python -m pip install --no-cache-dir \
         --index-url https://mirrors.cloud.tencent.com/pypi/simple "setuptools==80.9.0" \
     && python -m pip check
 
-COPY deployment/geogebra-compat.js deployment/patch-geogebra.mjs deployment/verify-geogebra.mjs /tmp/
-RUN node /tmp/patch-geogebra.mjs && node /tmp/verify-geogebra.mjs \
-    && rm /tmp/geogebra-compat.js /tmp/patch-geogebra.mjs /tmp/verify-geogebra.mjs
-
-COPY deployment/patch-openai-defaults.mjs deployment/verify-openai-defaults.py /tmp/
-RUN node /tmp/patch-openai-defaults.mjs \
+COPY deployment/patch-server.mjs deployment/patch-sol-picker.mjs deployment/patch-openai-defaults.mjs deployment/verify-openai-defaults.py /tmp/
+RUN node /tmp/patch-server.mjs \
+    && node /tmp/patch-sol-picker.mjs \
+    && node /tmp/patch-openai-defaults.mjs \
     && PYTHONPATH=/app /opt/deeptutor-venv/bin/python /tmp/verify-openai-defaults.py \
-    && rm /tmp/patch-openai-defaults.mjs /tmp/verify-openai-defaults.py
+    && rm /tmp/patch-server.mjs /tmp/patch-sol-picker.mjs /tmp/patch-openai-defaults.mjs /tmp/verify-openai-defaults.py
 
-COPY --chmod=755 deployment/deeptutor-chromium /usr/local/bin/deeptutor-chromium
+COPY deployment/deeptutor-chromium /usr/local/bin/deeptutor-chromium
+RUN chmod 755 /usr/local/bin/deeptutor-chromium
 ENV DEEPTUTOR_CHROME_EXECUTABLE=/usr/local/bin/deeptutor-chromium
+LABEL local.deeptutor.registration="disabled"
