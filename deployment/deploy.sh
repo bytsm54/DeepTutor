@@ -7,10 +7,7 @@ home_dir=${DEEPTUTOR_DEPLOY_DIR:-/home/ubuntu/deeptutor}
 mode=${1:-}
 case "$mode:$#" in
   :0|--prepare:1) ;;
-  --load-image:2)
-    [[ "$2" =~ ^[0-9a-f]{40}$ ]] || exit 2
-    ;;
-  *) printf 'Usage: %s [--prepare | --load-image REVISION]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--prepare]\n' "$0" >&2; exit 2 ;;
 esac
 
 cd "$repo"
@@ -37,14 +34,15 @@ container=$(sudo -n docker compose ps -q deeptutor)
 test -n "$container"
 test "$(sudo -n docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
 running_revision=$(sudo -n docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")
-if [[ -z "$mode" || "$mode" = --prepare ]] &&
-   git -C "$repo" cat-file -e "${running_revision}^{commit}" 2>/dev/null &&
+if git -C "$repo" cat-file -e "${running_revision}^{commit}" 2>/dev/null &&
    git -C "$repo" diff --quiet "$running_revision" "$revision" -- web deeptutor/__version__.py "${build_files[@]}"; then
   printf 'Already deployed: application source is identical to %s. Checkout: %s.\n' "$running_revision" "$revision"
   exit 0
 fi
 
 image="deeptutor-local:git-${revision:0:12}"
+base_key=$(git -C "$repo" ls-tree "$revision" -- "${base_files[@]}" | git hash-object --stdin)
+base="deeptutor-local:base-$version-${base_key:0:12}"
 reserve_bytes=$((3 * 1024 * 1024 * 1024))
 docker_root=$(sudo -n docker info --format '{{.DockerRootDir}}')
 # The containerd image store can write outside DockerRootDir.
@@ -60,7 +58,7 @@ check_space() {
   for path in "$@"; do
     available=$(sudo -n df -B1 --output=avail -- "$path" | awk 'NR == 2 { print $1 }')
     if [[ ! "$available" =~ ^[0-9]+$ ]] || [ "$available" -lt "$required" ]; then
-      printf 'Insufficient free space at %s: available %s bytes, need %s bytes including the 3 GiB service reserve. No image or backup will be written.\n' \
+      printf 'Insufficient free space at %s: available %s bytes, need %s bytes including the 3 GiB service reserve.\n' \
         "$path" "${available:-unknown}" "$required" >&2
       return 1
     fi
@@ -72,43 +70,93 @@ verify_image() {
   test "$(sudo -n docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "$(sudo -n docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
 }
 
-if [ "$mode" = --load-image ]; then
-  test "$2" = "$revision" || { echo "The archive revision differs from origin/custom." >&2; exit 1; }
-  IFS= read -r -n 65536 metadata || { echo "Expected image metadata before the archive." >&2; exit 1; }
-  if sudo -n docker image inspect "$image" >/dev/null 2>&1; then
-    verify_image
-    # Drain the sender so an already imported image is a successful retry.
-    cat > /dev/null
-  else
-    running_image=$(sudo -n docker inspect --format '{{.Image}}' "$container")
-    running_layers=$(sudo -n docker image inspect --format '{{json .RootFS.Layers}}' "$running_image")
-    if ! import_bytes=$(jq -er --argjson present "$running_layers" '
-      def size: type == "number" and . >= 0 and . <= 1099511627776 and floor == .;
-      select((.extracted_bytes | size and . > 0) and
-        (.layers | type == "array" and length > 0 and length <= 500) and
-        all(.layers[]; (.bytes | size) and (.diff_id | test("^sha256:[0-9a-f]{64}$"))))
-      | . as $image
-      | (first(range(0; .layers | length) | select($image.layers[.].diff_id != $present[.]))
-          // (.layers | length)) as $shared
-      | 2 * .extracted_bytes + (.layers[$shared:] | map(.bytes) | add // 0) + 536870912
-    ' <<< "$metadata"); then
-      echo "Invalid disk-usage metadata. Export the archive with deployment/build-image.sh." >&2
-      exit 1
+prune_retired_images() {
+  local current previous previous_config config retired
+  current=$(sudo -n docker inspect --format '{{.Config.Image}}' "$container")
+  previous_config=$(find "$home_dir/backups" -mindepth 2 -maxdepth 2 -type f \
+    -path "*/git-deploy-${running_revision:0:12}-*/compose.yaml" | sort | tail -1)
+  if [ -n "$previous_config" ]; then
+    previous=$(awk '/^    image: / {print $2; exit}' "$previous_config")
+    if [ -n "$previous" ]; then
+      for config in "$home_dir"/backups/git-deploy-*/compose.yaml; do
+        [ -f "$config" ] || continue
+        retired=$(awk '/^    image: / {print $2; exit}' "$config")
+        if [[ "$retired" =~ ^deeptutor-local:git-[0-9a-f]{12}$ &&
+              "$retired" != "$current" && "$retired" != "$previous" && "$retired" != "$image" ]] &&
+           sudo -n docker image inspect "$retired" >/dev/null 2>&1; then
+          sudo -n docker image rm "$retired" || echo "Could not remove retired image $retired." >&2
+        fi
+      done
     fi
-    # Reuse the running image's matching layer prefix. Allow an additional
-    # copy of the extracted archive while Docker stores compressed blobs.
-    check_space "$import_bytes" / "$home_dir" "${docker_paths[@]}"
-    sudo -n docker image load --quiet
-    verify_image
-    check_space 0 / "$home_dir" "${docker_paths[@]}"
   fi
-  printf 'Prepared %s from %s\n' "$image" "$revision"
-  exit 0
-fi
+  while IFS= read -r retired; do
+    if [[ "$retired" =~ ^deeptutor-local:base-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{12}$ &&
+          "$retired" != "$base" && "$retired" != "$current" ]]; then
+      sudo -n docker image rm "$retired" || echo "Could not remove retired base $retired." >&2
+    fi
+  done < <(sudo -n docker image ls deeptutor-local --format '{{.Repository}}:{{.Tag}}')
+}
+
+guarded_build() {
+  local build_budget="$1" result=0
+  shift
+  check_space "$build_budget" / "$home_dir" "${docker_paths[@]}" || return 1
+  sudo -n docker build "$@" &
+  build_pid=$!
+  while kill -0 "$build_pid" 2>/dev/null; do
+    # Cancel above the service reserve so Docker has room to unwind the build.
+    if ! check_space "$((512 * 1024 * 1024))" / "$home_dir" "${docker_paths[@]}"; then
+      echo "Cancelling DeepTutor build to protect the shared disk." >&2
+      return 1
+    fi
+    sleep 1
+  done
+  wait "$build_pid" || result=$?
+  build_pid=""
+  return "$result"
+}
+
+stage=$(mktemp -d "$home_dir/.git-deploy.XXXXXX")
+candidate=""
+stopped=0
+build_pid=""
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ -n "$build_pid" ]; then
+    sudo -n kill -TERM "$build_pid" 2>/dev/null || true
+    wait "$build_pid" 2>/dev/null || true
+  fi
+  if [ "$status" -ne 0 ] && [ "$stopped" = 1 ]; then
+    if ! cp -p "$backup/compose.yaml" "$candidate" ||
+       ! mv -f "$candidate" "$home_dir/compose.yaml" ||
+       ! sudo -n docker compose up -d --no-build --wait --wait-timeout 120 deeptutor; then
+      echo "Automatic rollback failed; check the server immediately." >&2
+    fi
+  fi
+  [ -z "$candidate" ] || rm -f "$candidate"
+  rm -rf "$stage"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 if ! sudo -n docker image inspect "$image" >/dev/null 2>&1; then
-  echo "Missing prepared image $image. Run deployment/build-image.sh on the build machine first." >&2
-  exit 1
+  prune_retired_images
+  if ! sudo -n docker image inspect "$base" >/dev/null 2>&1; then
+    mkdir "$stage/base"
+    git -C "$repo" archive "$revision" "${base_files[@]}" | tar -xf - -C "$stage/base"
+    guarded_build "$((8 * 1024 * 1024 * 1024))" \
+      -f "$stage/base/deployment/Dockerfile.base" -t "$base" "$stage/base"
+  fi
+  check_space "$((3 * 1024 * 1024 * 1024))" / "$home_dir" "${docker_paths[@]}"
+  mkdir "$stage/web"
+  git -C "$repo" archive --prefix=src/ "$revision" web deeptutor/__version__.py | tar -xf - -C "$stage/web"
+  git -C "$repo" show "$revision:deployment/Dockerfile.web" > "$stage/web/Dockerfile.web"
+  guarded_build "$((3 * 1024 * 1024 * 1024))" \
+    --build-arg "BASE=$base" --label "org.opencontainers.image.revision=$revision" \
+    -f "$stage/web/Dockerfile.web" -t "$image" "$stage/web"
 fi
 verify_image
 if [ "$mode" = --prepare ]; then
@@ -127,25 +175,6 @@ if [ "$allocated_bytes" -gt "$volume_bytes" ]; then
 fi
 # Cover the archive and, for legacy migrations, a second copy of the data.
 check_space "$((2 * volume_bytes + 128 * 1024 * 1024))" / "$home_dir/backups" "${docker_paths[@]}"
-
-stage=$(mktemp -d "$home_dir/.git-deploy.XXXXXX")
-candidate=""
-stopped=0
-cleanup() {
-  status=$?
-  trap - EXIT
-  if [ "$status" -ne 0 ] && [ "$stopped" = 1 ]; then
-    if ! cp -p "$backup/compose.yaml" "$candidate" ||
-       ! mv -f "$candidate" "$home_dir/compose.yaml" ||
-       ! sudo -n docker compose up -d --no-build --wait --wait-timeout 120 deeptutor; then
-      echo "Automatic rollback failed; check the server immediately." >&2
-    fi
-  fi
-  [ -z "$candidate" ] || rm -f "$candidate"
-  rm -rf "$stage"
-  exit "$status"
-}
-trap cleanup EXIT
 
 backup=$(mktemp -d "$home_dir/backups/git-deploy-${revision:0:12}-$(date +%Y%m%d-%H%M%S).XXXXXX")
 cp -p compose.yaml .env "$backup/"
