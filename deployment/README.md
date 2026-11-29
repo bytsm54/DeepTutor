@@ -20,7 +20,7 @@ It checks SQLite integrity and row counts after startup and restores the prior
 Compose configuration if the switch fails.
 
 Use `deploy.sh --prepare` to build the next image before switching the service.
-The v1.7.3 base comes from the digest-pinned official image with Manim,
+The v1.7.4 base comes from the digest-pinned official image with Manim,
 Chromium, and the server patches installed. The custom frontend is built from
 the Git checkout. The model picker is now patched in the image. Upgrading
 from the old model-picker mount creates a new volume from the stopped
@@ -34,4 +34,5 @@ credentials, data, and backups stay in `/home/ubuntu/deeptutor`. To roll back
 this version upgrade, restore the backed-up `compose.yaml` and run
 `sudo docker compose up -d --no-build --wait deeptutor` from that directory.
 Its volume contains the data from before the upgrade. The new volume retains
-any data written after the upgrade.
+any data written after the upgrade. Releases deployed after that migration
+reuse the current volume and archive its contents before switching images.

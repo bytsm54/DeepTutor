@@ -4,8 +4,8 @@ umask 077
 
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 home_dir=${DEEPTUTOR_DEPLOY_DIR:-/home/ubuntu/deeptutor}
-base_revision=4c1e000d8563c5ac3b231baaaf149dc4dc4d2406
-version=1.7.3
+base_revision=341af371bf8143b2da3569084edf8e6cb46d7404
+version=1.7.4
 case "${1:-}" in
   ""|--prepare) ;;
   *) printf 'Usage: %s [--prepare]\n' "$0" >&2; exit 2 ;;
