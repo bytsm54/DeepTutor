@@ -173,7 +173,7 @@ allocated_bytes=$(sudo -n du -s -B1 -- "$volume_path" | cut -f1)
 if [ "$allocated_bytes" -gt "$volume_bytes" ]; then
   volume_bytes=$allocated_bytes
 fi
-# Cover the archive and, for legacy migrations, a second copy of the data.
+# Cover the archive and a second copy of the data for version upgrades.
 check_space "$((2 * volume_bytes + 128 * 1024 * 1024))" / "$home_dir/backups" "${docker_paths[@]}"
 
 backup=$(mktemp -d "$home_dir/backups/git-deploy-${revision:0:12}-$(date +%Y%m%d-%H%M%S).XXXXXX")
@@ -187,7 +187,12 @@ sudo -n docker compose config --format json > "$stage/before.json"
 test "$volume" = "$(jq -er '.volumes["deeptutor-data"].name' "$stage/before.json")"
 new_volume="$volume"
 legacy_mount=./model-picker/settings.py:/app/deeptutor/api/routers/settings.py:ro
+legacy=0
 if grep -Fxq "      - $legacy_mount" compose.yaml; then
+  legacy=1
+fi
+running_version=$(sudo -n docker exec --user 1000:1000 "$container" /opt/deeptutor-venv/bin/python -c 'from deeptutor.__version__ import __version__; print(__version__)')
+if [ "$running_version" != "$version" ] || [ "$legacy" = 1 ]; then
   # Preserve the pre-upgrade volume intact in case the new backend migrates it.
   new_volume="deeptutor_deeptutor-data-$version-${revision:0:12}"
   if sudo -n docker volume inspect "$new_volume" >/dev/null 2>&1; then
@@ -195,12 +200,16 @@ if grep -Fxq "      - $legacy_mount" compose.yaml; then
     ! sudo -n docker volume inspect "$new_volume" >/dev/null 2>&1
   fi
 fi
-awk -v image="$image" -v old="$volume" -v new="$new_volume" -v mount="$legacy_mount" '
+awk -v image="$image" -v old="$volume" -v new="$new_volume" -v mount="$legacy_mount" -v legacy="$legacy" '
   /^    image: / {print "    image: " image; images++; next}
-  new != old && $0 == "      - " mount {mounts++; next}
-  new != old && /^  deeptutor-data:[[:space:]]*$/ {print "  deeptutor-data:\n    name: " new; volumes++; next}
+  legacy && $0 == "      - " mount {mounts++; next}
+  /^  [^ ]/ {in_data_volume=0}
+  new != old && /^  deeptutor-data:[[:space:]]*$/ {
+    print "  deeptutor-data:\n    name: " new; volumes++; in_data_volume=1; next
+  }
+  in_data_volume && /^    name: / {next}
   {print}
-  END {if (images != 1 || (new != old && (mounts != 1 || volumes != 1))) exit 1}
+  END {if (images != 1 || mounts != legacy || (new != old && volumes != 1)) exit 1}
 ' compose.yaml > "$candidate"
 chmod --reference=compose.yaml "$candidate"
 test "$(sudo -n docker compose -f "$candidate" config --images)" = "$image"

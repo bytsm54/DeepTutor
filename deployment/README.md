@@ -28,7 +28,7 @@ It checks space for a data backup plus a 3 GiB reserve before stopping the
 application. It validates SQLite integrity and row counts after startup and
 restores the prior Compose configuration on failure.
 
-The v1.7.4 base comes from the digest-pinned official image with Manim,
+The v1.7.5 base comes from the digest-pinned official image with Manim,
 Chromium, and the server patches installed. The builder reuses the base for
 frontend-only updates. For backend upgrades, verify the patches and update
 the pin and matching source revision in `Dockerfile.base` and `image-source.sh`.
@@ -38,8 +38,8 @@ build. The deployment history and data backups remain available.
 The reference `compose.example.yaml` documents the service, ports and mounts;
 it is not applied automatically. The production `compose.yaml`, `.env`,
 credentials, data, and backups stay in `/home/ubuntu/deeptutor`. To roll back
-this version upgrade, restore the backed-up `compose.yaml` and run
+an upgrade, restore the backed-up `compose.yaml` and run
 `sudo docker compose up -d --no-build --wait deeptutor` from that directory.
-Its volume contains the data from before the upgrade. The new volume retains
-any data written after the upgrade. Releases deployed after that migration
-reuse the current volume and archive its contents before switching images.
+Version changes use a new volume restored from the deployment backup. The old
+volume remains available for rollback and the new volume holds subsequent writes.
+Deployments built against the same upstream version reuse the current volume.

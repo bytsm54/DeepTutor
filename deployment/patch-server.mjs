@@ -21,11 +21,3 @@ async def register(body: RegisterRequest, request: Request, response: Response) 
 
 `;
 fs.writeFileSync(authPath, auth.slice(0, start) + registration + auth.slice(end));
-
-const promptPath = "/app/deeptutor/visualizers/builtin.py";
-const source = fs.readFileSync(promptPath, "utf8");
-const oldPrompt = "SetPointSize, SetLabelVisible and SetLabelMode sparingly";
-if (source.split(oldPrompt).length !== 2) {
-  throw new Error("Unexpected GeoGebra prompt");
-}
-fs.writeFileSync(promptPath, source.replace(oldPrompt, "SetPointSize, ShowLabel and SetLabelMode sparingly"));

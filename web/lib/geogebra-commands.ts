@@ -1,72 +1,55 @@
 export interface GeoGebraCommandAPI {
   evalCommand: (command: string) => boolean
   setColor?: (object: string, red: number, green: number, blue: number) => void
-  setLineThickness?: (object: string, thickness: number) => void
   setCoords?: (object: string, x: number, y: number, z?: number) => void
-  setPointSize?: (object: string, size: number) => void
   setCaption?: (object: string, caption: string) => void
-  setLabelStyle?: (object: string, style: number) => void
+  setLineThickness?: (object: string, thickness: number) => void
+  setLineStyle?: (object: string, style: number) => void
+  setPointSize?: (object: string, size: number) => void
+  setLabelStyle?: (object: string, mode: number) => void
   setLabelVisible?: (object: string, visible: boolean) => void
+  setVisible?: (object: string, visible: boolean) => void
   exists?: (object: string) => boolean
 }
 
-function propertyAction(api: GeoGebraCommandAPI, command: string) {
-  const match = command.match(/^\s*(SetCoords|SetPointSize|SetColou?r|SetCaption|SetLabelMode|SetLabelVisible|ShowLabel|SetLineThickness)\s*[\[(]\s*([A-Za-z][\w']*)\s*,\s*(.*?)\s*[\])]\s*$/i)
-  if (!match) return
-  const [, name, object, raw] = match
-  const kind = name.toLowerCase()
-  if (kind === 'setcaption') {
-    if (!api.setCaption) return
-    try {
-      const caption: unknown = JSON.parse(raw)
-      if (typeof caption === 'string') return { object, apply: () => api.setCaption!(object, caption) }
-    } catch {
-      return
-    }
-    return
-  }
-  if (kind === 'setlabelvisible' || kind === 'showlabel') {
-    if (!api.setLabelVisible || !/^(true|false)$/i.test(raw)) return
-    return { object, apply: () => api.setLabelVisible!(object, raw.toLowerCase() === 'true') }
-  }
-
-  const parts = raw.split(',').map(part => part.trim())
-  if (!parts.every(part => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(part))) return
-  const values = parts.map(Number)
-  if (!values.every(Number.isFinite)) return
-  const [a, b, c] = values
-  if (kind === 'setcoords' && api.setCoords && (values.length === 2 || values.length === 3)) {
-    return { object, apply: () => values.length === 2 ? api.setCoords!(object, a, b) : api.setCoords!(object, a, b, c) }
-  }
-  if ((kind === 'setcolor' || kind === 'setcolour') && api.setColor && values.length === 3) {
-    const rgb = values.every(value => value >= 0 && value <= 1) && values.some(value => !Number.isInteger(value))
-      ? values.map(value => Math.round(value * 255))
-      : values
-    if (rgb.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {
-      return { object, apply: () => api.setColor!(object, rgb[0], rgb[1], rgb[2]) }
-    }
-  }
-  if (values.length !== 1 || !Number.isInteger(a)) return
-  if (kind === 'setpointsize' && api.setPointSize && a >= 1 && a <= 9) {
-    return { object, apply: () => api.setPointSize!(object, a) }
-  }
-  if (kind === 'setlabelmode' && api.setLabelStyle && a >= 0 && a <= 3) {
-    return { object, apply: () => api.setLabelStyle!(object, a) }
-  }
-  if (kind === 'setlinethickness' && api.setLineThickness && (a === -1 || (a >= 1 && a <= 13))) {
-    return { object, apply: () => api.setLineThickness!(object, a) }
-  }
-}
+const INTEGER_STYLES = {
+  setlinestyle: { setter: 'setLineStyle', min: 0, max: 4 },
+  setpointsize: { setter: 'setPointSize', min: 1, max: 9 },
+  setlabelmode: { setter: 'setLabelStyle', min: 0, max: 9 },
+} as const
 
 /** Styling commands have no algebra result; apply their documented API form. */
 export function runGeoGebraCommand(api: GeoGebraCommandAPI, command: string): boolean {
-  const action = propertyAction(api, command)
-  if (action) {
-    if (api.exists && !api.exists(action.object)) return false
-    action.apply()
+  // The native validator emits bracketed commands; older payloads may use parentheses.
+  const call = command.trim().replace(/^([A-Za-z]+)\s*\[(.*)\]$/, '$1($2)')
+  const coords = call.match(/^SetCoords\(\s*([A-Za-z][\w']*)\s*,\s*(.*?)\s*\)$/i)
+  if (coords && api.setCoords) {
+    const [, object, raw] = coords
+    const parts = raw.split(',').map(part => part.trim())
+    const values = parts.map(Number)
+    if ((parts.length === 2 || parts.length === 3) &&
+        parts.every(part => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(part)) &&
+        values.every(Number.isFinite)) {
+      if (api.exists && !api.exists(object)) return false
+      if (values.length === 2) api.setCoords(object, values[0], values[1])
+      else api.setCoords(object, values[0], values[1], values[2])
+      return true
+    }
+  }
+  const caption = call.match(/^SetCaption\(\s*([A-Za-z][\w']*)\s*,\s*("(?:[^"\\]|\\.)*")\s*\)$/i)
+  if (caption && api.setCaption) {
+    const [, object, raw] = caption
+    let label: string
+    try {
+      label = JSON.parse(raw)
+    } catch {
+      return api.evalCommand(command)
+    }
+    if (api.exists && !api.exists(object)) return false
+    api.setCaption(object, label)
     return true
   }
-  const thickness = command.match(/^SetLineThickness\(\s*([^,()]+)\s*,\s*(-?\d+)\s*\)$/i)
+  const thickness = call.match(/^SetLineThickness\(\s*([^,()]+)\s*,\s*(-?\d+)\s*\)$/i)
   if (thickness && api.setLineThickness) {
     const value = Number(thickness[2])
     const object = thickness[1].trim()
@@ -76,22 +59,46 @@ export function runGeoGebraCommand(api: GeoGebraCommandAPI, command: string): bo
       return true
     }
   }
-  const color = command.match(
+  const color = call.match(
     /^SetColou?r\(\s*([^,()]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/i
   )
   if (color && api.setColor) {
     const rgb = color.slice(2).map(Number)
     const object = color[1].trim()
-    if (rgb.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+    const normalized = rgb.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+    if (normalized || rgb.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {
       if (api.exists && !api.exists(object)) return false
-      api.setColor(
-        object,
-        Math.round(rgb[0] * 255),
-        Math.round(rgb[1] * 255),
-        Math.round(rgb[2] * 255)
-      )
+      const [red, green, blue] = normalized ? rgb.map(value => Math.round(value * 255)) : rgb
+      api.setColor(object, red, green, blue)
       return true
     }
+  }
+  const integerStyle = call.match(
+    /^(SetLineStyle|SetPointSize|SetLabelMode)\(\s*([A-Za-z][\w']*)\s*,\s*(-?\d+)\s*\)$/i
+  )
+  if (integerStyle) {
+    const [, name, object, raw] = integerStyle
+    const style = INTEGER_STYLES[name.toLowerCase() as keyof typeof INTEGER_STYLES]
+    const setter = api[style.setter]
+    const value = Number(raw)
+    if (!setter || (api.exists && !api.exists(object)) || value < style.min || value > style.max) {
+      return false
+    }
+    setter.call(api, object, value)
+    return true
+  }
+  const visibility = call.match(
+    /^(SetLabelVisible|ShowLabel|SetVisibleInView)\(\s*([A-Za-z][\w']*)\s*,\s*(?:(1)\s*,\s*)?(true|false)\s*\)$/i
+  )
+  if (visibility) {
+    const [, name, object, view, flag] = visibility
+    const label = name.toLowerCase() !== 'setvisibleinview'
+    const setter = label ? api.setLabelVisible : api.setVisible
+    if (label === Boolean(view) || !setter || (api.exists && !api.exists(object))) {
+      return false
+    }
+    setter.call(api, object, flag.toLowerCase() === 'true')
+    return true
   }
   return api.evalCommand(command)
 }
