@@ -97,36 +97,15 @@ prune_retired_images() {
   done < <(sudo -n docker image ls deeptutor-local --format '{{.Repository}}:{{.Tag}}')
 }
 
-guarded_build() {
-  local build_budget="$1" result=0
-  shift
-  check_space "$build_budget" / "$home_dir" "${docker_paths[@]}" || return 1
-  sudo -n docker build "$@" &
-  build_pid=$!
-  while kill -0 "$build_pid" 2>/dev/null; do
-    # Cancel above the service reserve so Docker has room to unwind the build.
-    if ! check_space "$((512 * 1024 * 1024))" / "$home_dir" "${docker_paths[@]}"; then
-      echo "Cancelling DeepTutor build to protect the shared disk." >&2
-      return 1
-    fi
-    sleep 1
-  done
-  wait "$build_pid" || result=$?
-  build_pid=""
-  return "$result"
-}
+source "$repo/deployment/build-guard.sh"
 
 stage=$(mktemp -d "$home_dir/.git-deploy.XXXXXX")
 candidate=""
 stopped=0
-build_pid=""
 cleanup() {
   status=$?
   trap - EXIT
-  if [ -n "$build_pid" ]; then
-    sudo -n kill -TERM "$build_pid" 2>/dev/null || true
-    wait "$build_pid" 2>/dev/null || true
-  fi
+  stop_build
   if [ "$status" -ne 0 ] && [ "$stopped" = 1 ]; then
     if ! cp -p "$backup/compose.yaml" "$candidate" ||
        ! mv -f "$candidate" "$home_dir/compose.yaml" ||
@@ -143,6 +122,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 if ! sudo -n docker image inspect "$image" >/dev/null 2>&1; then
+  check_build_memory start
   prune_retired_images
   if ! sudo -n docker image inspect "$base" >/dev/null 2>&1; then
     mkdir "$stage/base"

@@ -25,7 +25,8 @@ RUN npm config set registry "${NPM_REGISTRY}" \
 COPY src/web/ ./
 # next.config.js inlines the version at build time.
 COPY src/deeptutor/__version__.py /app/deeptutor/__version__.py
-RUN printf 'NEXT_PUBLIC_APP_VERSION=\n' > .env.local && npm run build
+RUN printf 'NEXT_PUBLIC_APP_VERSION=\n' > .env.local \
+    && DEEPTUTOR_LOW_MEMORY_BUILD=1 NODE_OPTIONS=--max-old-space-size=1664 npm run build
 
 FROM ${BASE}
 

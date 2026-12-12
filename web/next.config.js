@@ -3,6 +3,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const lowMemoryBuild = process.env.DEEPTUTOR_LOW_MEMORY_BUILD === "1";
 
 function readJsonFile(filePath) {
   try {
@@ -126,6 +127,10 @@ const nextConfig = {
   // create/upload batches use dedicated streaming route handlers instead, so
   // their total size is not coupled to this in-memory clone limit.
   experimental: {
+    // Release the Webpack heap before Next starts its TypeScript worker.
+    ...(lowMemoryBuild
+      ? { webpackBuildWorker: true, webpackMemoryOptimizations: true, cpus: 1 }
+      : {}),
     proxyClientMaxBodySize: 210 * 1024 * 1024,
     // Agentic reads and full-draft edits routinely exceed Next's 30-second
     // rewrite default; the browser remains responsible for cancelling them.
@@ -185,6 +190,11 @@ const nextConfig = {
 
   // Webpack configuration (used for production builds - next build)
   webpack: (config) => {
+    if (lowMemoryBuild) {
+      // Each Docker RUN starts with an empty Next cache.
+      config.cache = false;
+      config.parallelism = 4;
+    }
     const path = require("path");
     config.module.rules.push({
       test: /locales[/\\]en[/\\]app\.json$/,

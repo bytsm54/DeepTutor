@@ -23,6 +23,21 @@ for the frontend build or 11 GiB before constructing a new base. It polls disk
 space during builds and cancels as free space falls below 3.5 GiB, leaving
 space for other services and cleanup.
 
+The server uses systemd, cgroup v2 and the local BuildKit builder. Each build
+runs in a transient `deeptutor-build.service`. Its client and Dockerfile
+`RUN` processes share a 1920 MiB memory throttle, a 2 GiB hard memory limit
+and a 384 MiB swap limit. The frontend uses one worker and releases the
+Webpack process before TypeScript checking. The shared Docker daemon handles
+image export outside the build cgroup, so the host checks cover export too.
+
+The guard requires 2432 MiB of available RAM and 512 MiB of free swap to
+start. During a build it checks about once per second and stops the unit
+below 512 MiB available RAM or 256 MiB free swap. Swap checks apply when
+swap is configured. Linux memory pressure (PSI) also blocks or cancels a
+build if the 10-second average reaches 15% for `some` or 10% for `full`.
+Missing counters or unenforced limits fail the build before cutover.
+Inspect `free -m`, `/proc/pressure/memory` and the build log before retrying.
+
 After the build, the script verifies the image and deployment configuration.
 It checks space for a data backup plus a 3 GiB reserve before stopping the
 application. It validates SQLite integrity and row counts after startup and
