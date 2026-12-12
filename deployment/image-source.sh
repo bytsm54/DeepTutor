@@ -1,5 +1,5 @@
-base_revision=a3bbcc70b34bd19d603fd1c702cc40c5936105a7
-version=1.7.5
+base_revision=9fb92e0e84b9c5bebf684438964a3750c2a4ec5d
+version=1.7.6
 base_files=(
   deployment/Dockerfile.base
   deployment/patch-server.mjs

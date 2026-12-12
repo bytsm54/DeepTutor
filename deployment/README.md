@@ -28,7 +28,7 @@ It checks space for a data backup plus a 3 GiB reserve before stopping the
 application. It validates SQLite integrity and row counts after startup and
 restores the prior Compose configuration on failure.
 
-The v1.7.5 base comes from the digest-pinned official image with Manim,
+The v1.7.6 base comes from the digest-pinned official image with Manim,
 Chromium, and the server patches installed. The builder reuses the base for
 frontend-only updates. For backend upgrades, verify the patches and update
 the pin and matching source revision in `Dockerfile.base` and `image-source.sh`.
