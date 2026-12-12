@@ -1457,7 +1457,6 @@ export default memo(function ChatComposer({
             aria-hidden="true"
             tabIndex={-1}
           />
-          {/* Supporting browsers offer the rear camera through the file picker. */}
           <input
             ref={cameraInputRef}
             type="file"
@@ -1596,6 +1595,7 @@ export default memo(function ChatComposer({
                     panelRef={spaceMenuRef}
                     materials={(query) => (
                       <ChatSpaceMenu
+                        onTakePhoto={() => cameraInputRef.current?.click()}
                         variant="resources"
                         query={query}
                         selectedCounts={spaceSelectionCounts}
@@ -1603,11 +1603,6 @@ export default memo(function ChatComposer({
                         personaAvailable={!onPersonaSelectionChange}
                         agentsAvailable={agentsAvailable}
                         readingAvailable={Boolean(onSelectReadingPicker)}
-                        // Open the picker synchronously within the user gesture.
-                        onCapturePhoto={() => {
-                          cameraInputRef.current?.click();
-                          onSetSpaceMenuOpen(false);
-                        }}
                         onSelectItem={(key) => {
                           onSetSpaceMenuOpen(false);
                           if (key === "attach") handlePickFiles();

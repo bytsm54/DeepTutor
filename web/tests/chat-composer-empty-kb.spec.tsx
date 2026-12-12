@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Database, MessageSquare } from "lucide-react";
 
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
+import * as photos from "@/lib/capture-photo";
+import * as drafts from "@/lib/workspace-drafts";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -172,4 +174,39 @@ it("opens the rear camera from a focusable button and accepts the same photo aft
   const photo = new File(["image"], "photo.jpg", {type: "image/jpeg"});
   for (const files of [[photo], [], [photo]]) fireEvent.change(input, {target: { files }});
   await waitFor(() => expect(onAddFiles.mock.calls).toEqual([[[photo]], [[photo]]]));
+});
+
+it("prepares only camera photos and leaves regular file uploads untouched", async () => {
+  const original = new File(["raw"], "scan.png", { type: "image/png" });
+  const prepared = new File(["compressed"], "photo.jpg", { type: "image/jpeg" });
+  vi.spyOn(photos, "prepareCapturedPhoto").mockResolvedValue(prepared);
+  const onAddFiles = vi.fn();
+  const { container } = render(<Harness onAddFiles={onAddFiles} />);
+  const files = container.querySelector('input[type="file"][multiple]')!;
+  const camera = container.querySelector('input[capture="environment"]')!;
+
+  fireEvent.change(files, { target: { files: [original] } });
+  expect(onAddFiles.mock.calls[0][0][0]).toBe(original);
+  fireEvent.change(camera, { target: { files: [original] } });
+  await waitFor(() => expect(onAddFiles).toHaveBeenCalledTimes(2));
+  expect(onAddFiles.mock.calls[1][0][0]).toBe(prepared);
+});
+
+it.each([
+  { workspaceId: "other", pathname: "/chat" },
+  { workspaceId: "", pathname: "/chat/other" },
+])("discards a pending photo after navigating to $workspaceId$pathname", async (destination) => {
+  const pending = Promise.withResolvers<File>();
+  vi.spyOn(photos, "prepareCapturedPhoto").mockReturnValueOnce(pending.promise);
+  const onAddFiles = vi.fn();
+  const { container } = render(<Harness onAddFiles={onAddFiles} />);
+  const camera = container.querySelector('input[capture="environment"]')!;
+  const file = new File(["photo"], "photo.jpg", { type: "image/jpeg" });
+  fireEvent.change(camera, { target: { files: [file] } });
+  vi.spyOn(drafts, "currentWorkspaceDraftLocation").mockReturnValue(destination);
+  await act(async () => {
+    pending.resolve(file);
+    await pending.promise;
+  });
+  expect(onAddFiles).not.toHaveBeenCalled();
 });
